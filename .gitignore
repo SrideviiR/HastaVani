@@ -10,3 +10,5 @@ coverage/
 *.key
 *.p12
 .playwright-cli/
+
+.aistudio/
