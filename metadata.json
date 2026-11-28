@@ -1,0 +1,6 @@
+{
+  "name": "HastaVani",
+  "description": "Because Every Voice Deserves to Be Heard. Bidirectional gesture-to-voice and voice-to-visual communication assistant.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": []
+}
