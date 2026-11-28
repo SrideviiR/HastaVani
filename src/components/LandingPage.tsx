@@ -324,9 +324,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   2
                 </span>
                 <div>
-                  <p className="font-semibold text-white">Speech Becomes Visual Choices</p>
+                  <p className="font-semibold text-white">Speech Becomes Clear Text &amp; Visual Cues</p>
                   <p className="text-slate-300 text-sm mt-0.5">
-                    Spoken questions like “When did the pain begin?” or “How severe is the pain?” surface illustrated reply cards immediately.
+                    Everyday spoken sentences and clinical questions display in full large text with visual concept cues and illustrated reply cards.
                   </p>
                 </div>
               </li>
@@ -415,7 +415,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div>
               <h3 className="text-lg font-bold">Voice to Visual</h3>
               <p className="text-sm text-[var(--color-navy-muted)] mt-1">
-                Convert spoken questions into illustrated answer cards and body pain selectors.
+                Convert everyday speech and questions into large readable text, visual cues, and quick replies.
               </p>
             </div>
           </button>
@@ -449,7 +449,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div>
               <h3 className="text-lg font-bold">Learn Supported Signs</h3>
               <p className="text-sm text-[var(--color-navy-muted)] mt-1">
-                View visual guides for all 10 supported prototype and ISL-adapted gestures.
+                Browse 30 rule-based camera classes (22 ISL-adapted, 8 prototype) and 52 ISL vocabulary guide entries.
               </p>
             </div>
           </button>

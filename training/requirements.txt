@@ -1,0 +1,8 @@
+torch>=2.2.0
+numpy>=1.26.0
+mediapipe>=0.10.14
+opencv-python>=4.9.0
+scikit-learn>=1.4.0
+onnx>=1.16.0
+onnxruntime>=1.18.0
+huggingface_hub>=0.23.0

@@ -25,10 +25,17 @@ function detectLanguageRequest(text: string): string | undefined {
   return undefined;
 }
 
+export interface MatchSpokenOptions {
+  allowCommands?: boolean;
+  allowClinicalQuestions?: boolean;
+}
+
 export function matchSpokenInput(
   rawTranscript: string,
-  confidence: number = 1
+  confidence: number = 1,
+  options: MatchSpokenOptions = {}
 ): IntentMatchResult {
+  const {allowCommands = true, allowClinicalQuestions = true} = options;
   const transcript = rawTranscript.trim();
   const text = normalizeTranscript(rawTranscript);
 
@@ -41,7 +48,8 @@ export function matchSpokenInput(
     };
   }
 
-  // 1. Voice Commands (check exact and natural phrasing variations)
+  // 1. Voice Commands (only active when explicitly invoked / Command Mode enabled)
+  if (allowCommands) {
   if (
     includesAny(text, [
       'start a conversation',
@@ -158,8 +166,10 @@ export function matchSpokenInput(
       helperText: 'Reopening confirmation so you can correct the response.',
     };
   }
+  }
 
-  // 2. Doctor / Companion Question Intents
+  // 2. Doctor / Clinical Question Intents (only active in Clinical Mode)
+  if (allowClinicalQuestions) {
   // Pain onset ("When did the pain begin?", "How long have you had this pain?", "Since when?")
   if (
     (includesAny(text, ['when', 'how long', 'since when', 'what time', 'how many days']) &&
@@ -283,12 +293,14 @@ export function matchSpokenInput(
       options: set.options,
     };
   }
+  }
 
-  // Unsupported question fallback
+  // Everyday sentence / non-clinical speech preserved intact without clinical popup cards
   return {
     kind: 'unsupported',
     transcript,
-    helperText:
-      'No preset visual card matches this phrase. Ask the speaker to rephrase, or reply using Quick Communication cards or a gesture.',
+    helperText: allowClinicalQuestions
+      ? 'No preset clinical card matches this phrase. Ask the speaker to rephrase, or reply using Quick Communication cards or a gesture.'
+      : 'Everyday conversation mode: complete sentence displayed above with picture cues and quick replies.',
   };
 }

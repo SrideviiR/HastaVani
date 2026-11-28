@@ -141,7 +141,7 @@ export default function App() {
             HastaVani · Because Every Voice Deserves to Be Heard · Local browser processing, no
             stored recordings
           </span>
-          <span>Hackathon Prototype · 10 Supported Gestures · Offline Picture Cards</span>
+          <span>Hackathon Prototype · 30 Rule-Based Camera Classes · 52-Entry ISL Guide · Offline Cards</span>
         </div>
       </footer>
     </div>

@@ -1,5 +1,7 @@
 export type AppView = 'landing' | 'workspace' | 'quick' | 'signs' | 'settings';
 
+export type ConversationMode = 'everyday' | 'clinical';
+
 export type WorkspaceState =
   | 'ready'
   | 'listening'
@@ -19,6 +21,29 @@ export type GestureId =
   | 'pain'
   | 'emergency';
 
+export type ExpandedSignId =
+  | GestureId
+  | 'namaste'
+  | 'wave_goodbye'
+  | 'please'
+  | 'wait'
+  | 'come'
+  | 'go'
+  | 'sorry'
+  | 'happy'
+  | 'book_study'
+  | 'hospital_doctor'
+  | 'more'
+  | 'finish_done'
+  | 'call_family'
+  | 'drink_tea'
+  | 'home'
+  | 'restroom'
+  | 'money_pay'
+  | 'turn_left'
+  | 'turn_right'
+  | 'sleep_rest';
+
 export type SignValidationStatus = 'prototype' | 'isl_reference_adapted';
 
 export interface GestureDefinition {
@@ -31,6 +56,83 @@ export interface GestureDefinition {
   handPoseSummary: string;
   instructionSteps: string[];
   needsBodyPart?: boolean;
+}
+
+export type IslCategory =
+  | 'Greetings'
+  | 'Food & Drinks'
+  | 'Daily Activities'
+  | 'Family'
+  | 'Education'
+  | 'Shopping'
+  | 'Travel'
+  | 'Directions'
+  | 'Emotions'
+  | 'Healthcare'
+  | 'Emergency'
+  | 'Everyday Conversations';
+
+export interface IslVocabularyEntry {
+  id: string;
+  name: string;
+  meaning: string;
+  spokenPhrase: string;
+  category: IslCategory;
+  recognitionStatus: 'supported_live' | 'dictionary_only';
+  classifierSignId?: ExpandedSignId;
+  onnxLabel?: string;
+  modality: 'Single-hand' | 'Two-hand' | 'Dynamic motion' | 'Body-relative';
+  validationStatus: 'prototype' | 'isl_reference_adapted' | 'isl_dictionary_reference';
+  instructions: string[];
+  sourceName: string;
+  referenceUrl: string;
+  videoPortalName?: string;
+  videoReferenceUrl?: string;
+  referenceAttribution?: string;
+  needsBodyPart?: boolean;
+}
+
+export interface VisualConceptCue {
+  id: string;
+  label: string;
+  keywords: string[];
+  meaning: string;
+  iconName:
+    | 'wait'
+    | 'water'
+    | 'food'
+    | 'tea'
+    | 'help'
+    | 'doctor'
+    | 'medicine'
+    | 'pain'
+    | 'home'
+    | 'family'
+    | 'travel'
+    | 'left'
+    | 'right'
+    | 'stop'
+    | 'come'
+    | 'go'
+    | 'hello'
+    | 'thank_you'
+    | 'yes'
+    | 'no'
+    | 'rest'
+    | 'money'
+    | 'book'
+    | 'happy'
+    | 'sorry'
+    | 'emergency'
+    | 'restroom';
+  islDictionaryId?: string;
+}
+
+export interface BidirectionalSpeechAnalysis {
+  fullSentence: string;
+  concepts: VisualConceptCue[];
+  hasUnmappedWords: boolean;
+  quickReplies: Array<{label: string; spokenMessage: string}>;
 }
 
 export interface QuickCardItem {
@@ -112,11 +214,14 @@ export interface PendingConfirmation {
   id: string;
   source: 'gesture' | 'card' | 'visual_response';
   gestureId?: GestureId;
+  expandedSignId?: ExpandedSignId;
+  dictionaryEntryId?: string;
   label: string;
   baseMessage: string;
   refinedMessage: string;
   bodyPart?: BodyPartId;
   needsBodyPart?: boolean;
+  confidence?: number;
   confidenceNote?: string;
 }
 
@@ -127,6 +232,7 @@ export interface ConversationMessage {
   sourceLabel: string;
   timestamp: string;
   languageCode: string;
+  visualCues?: VisualConceptCue[];
 }
 
 export type TextSizeScale = 'standard' | 'large' | 'xlarge';
@@ -151,3 +257,48 @@ export interface LandmarkPoint {
   y: number;
   z: number;
 }
+
+export type IslVideoAvailabilityStatus = 'available' | 'unavailable';
+
+export interface IslVideoSignEntry {
+  id: string;
+  signName: string;
+  supportedPhrases: string[];
+  isCompletePhrase: boolean;
+  videoUrl: string | null;
+  creator: string;
+  videoSource: string;
+  sourceUrl: string;
+  license: string;
+  attribution: string;
+  durationSec?: number;
+  availabilityStatus: IslVideoAvailabilityStatus;
+  missingAssetNote?: string;
+  islDictionaryId?: string;
+}
+
+export interface IslVideoMatchToken {
+  entry: IslVideoSignEntry;
+  matchedPhrase: string;
+  startIndex: number;
+  endIndex: number;
+}
+
+export type IslTranslationSupportLevel =
+  | 'complete_phrase'
+  | 'partial_concepts'
+  | 'unavailable';
+
+export interface IslTranslationResult {
+  originalTranscript: string;
+  supportLevel: IslTranslationSupportLevel;
+  playableClips: IslVideoMatchToken[];
+  unavailableConcepts: Array<{
+    entry: IslVideoSignEntry;
+    matchedPhrase: string;
+  }>;
+  unmappedWords: string[];
+  grammarNotice: string;
+  statusSummary: string;
+}
+

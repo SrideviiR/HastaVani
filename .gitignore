@@ -11,4 +11,9 @@ coverage/
 *.p12
 .playwright-cli/
 
+# Temporary files and development backups
+video-temp/
+*.bak
+manifest-backup.json
+water_original.mp4
 .aistudio/

@@ -66,3 +66,43 @@ test('handles noisy/low-confidence input and unsupported questions honestly', ()
   assert.equal(unsupported.kind, 'unsupported');
   assert.equal(unsupported.transcript, 'Have you traveled outside the city recently?');
 });
+
+test('Everyday Mode prevents unrelated clinical prompts and Command Mode gating prevents accidental commands', () => {
+  // Everyday sentence containing "water" must NOT trigger clinical "Would you like water or food?"
+  const everyday = matchSpokenInput('Please wait here. I will bring you some water.', 0.98, {
+    allowCommands: false,
+    allowClinicalQuestions: false,
+  });
+  assert.equal(everyday.kind, 'unsupported');
+  assert.equal(everyday.intentId, undefined);
+
+  // Normal conversation containing "end conversation" or "change language" must NOT trigger commands when gated off
+  const noAccidentalEnd = matchSpokenInput('We will end conversation after checking the bus time.', 0.98, {
+    allowCommands: false,
+    allowClinicalQuestions: false,
+  });
+  assert.notEqual(noAccidentalEnd.kind, 'command');
+
+  const noAccidentalLang = matchSpokenInput('Do we need to change language settings?', 0.98, {
+    allowCommands: false,
+    allowClinicalQuestions: false,
+  });
+  assert.notEqual(noAccidentalLang.kind, 'command');
+
+  // Clinical Mode matches clinical questions normally
+  const clinicalWater = matchSpokenInput('Would you like water or food?', 0.98, {
+    allowCommands: false,
+    allowClinicalQuestions: true,
+  });
+  assert.equal(clinicalWater.kind, 'question');
+  assert.equal(clinicalWater.intentId, 'water_or_food');
+
+  // Explicit Command Mode allows voice commands
+  const explicitCmd = matchSpokenInput('End conversation', 0.98, {
+    allowCommands: true,
+    allowClinicalQuestions: false,
+  });
+  assert.equal(explicitCmd.kind, 'command');
+  assert.equal(explicitCmd.commandId, 'end_conversation');
+});
+

@@ -16,4 +16,9 @@ npm-debug.log*
 *.key
 *.p12
 
+# Temporary files and development backups
+video-temp/
+*.bak
+manifest-backup.json
+water_original.mp4
 .aistudio/

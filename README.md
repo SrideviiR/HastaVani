@@ -1,210 +1,114 @@
-
 # HastaVani
+### Because Every Voice Deserves to Be Heard
 
-### Because Every Voice Deserves to Be Heard.
+HastaVani is an accessibility-focused, bidirectional communication platform designed to bridge communication barriers between people with speech or hearing impairments and speaking individuals.
 
-*Turning gestures into words, words into conversations, and conversations into independence.*
-
-HastaVani is an accessible, bidirectional communication assistant designed to bridge the communication gap between speaking and non-speaking individuals through gesture recognition, speech technology, and visual communication.
-
----
-
-## Problem Statement
-
-Millions of people who cannot communicate effectively through speech face challenges in hospitals, educational institutions, workplaces, public services, and everyday interactions.
-
-Communication becomes particularly difficult when the other person does not understand sign language or when an interpreter is unavailable.
-
-Existing assistive solutions may depend on expensive hardware, paid services, continuous internet connectivity, or literacy skills.
-
-HastaVani aims to reduce these barriers through an accessible, browser-based communication platform that requires no specialized hardware or paid API keys.
-
----
-
-## Proposed Solution
-
-HastaVani enables two-way communication through three complementary modes:
-
-1. **Gesture-to-Voice:** Converts supported hand gestures into text and confirmed spoken messages.
-2. **Voice-to-Visual:** Converts supported spoken questions into understandable visual response cards.
-3. **Picture-Based Communication:** Enables communication through illustrated cards when camera, microphone, speech recognition, or literacy limitations create barriers.
-
-The platform is designed for everyday communication, with healthcare interactions serving as a practical demonstration of its capabilities.
-
----
-
-## Target Users
-
-- Non-speaking individuals
-- Individuals with speech impairments
-- Deaf and hard-of-hearing individuals who benefit from visual communication
-- Patients temporarily unable to speak
-- Healthcare professionals and caregivers
-- Teachers and educational institutions
-- Public service and customer-facing professionals
-
----
+It combines camera-based gesture recognition, speech recognition, text-to-speech, visual communication and Indian Sign Language (ISL) video playback within a unified interface.
 
 ## Key Features
 
-### 1. Real-Time Gesture-to-Voice
+### 1. Gesture-to-Voice Communication
+- Real-time camera-based hand landmark detection.
+- 30 rule-based gesture recognition classes.
+- Single-hand, two-hand, dynamic and body-relative gesture recognition.
+- Gesture-to-text and text-to-speech conversion.
+- Confidence filtering and user confirmation.
 
-Uses MediaPipe Hand Landmarker to detect 21 hand landmarks through a webcam.
+### 2. Speech-to-Sign Communication
+- Microphone-based speech-to-text conversion.
+- Typed text input as an alternative.
+- Complete original sentence preservation.
+- Sequential playback of supported sign video clips.
+- Complete phrase matching where available.
+- Text and picture fallbacks for unsupported concepts.
 
-The prototype supports 10 single-hand gestures:
+The local development version contains 70 sign video files. Public distribution of third-party video assets is subject to applicable permissions.
 
-- Hello
-- Yes
-- No
-- Help
-- Stop
-- Thank you
-- Water
-- Food
-- Pain
-- Emergency
+### 3. Bidirectional Conversation
+- Unified communication workspace.
+- Conversation between signing and speaking individuals.
+- Conversation history within the active session.
+- Quick replies and visual communication cards.
 
-A temporal stabilization mechanism reduces accidental detections.
+### 4. Intelligent Communication Modes
+- Everyday Mode for general conversations.
+- Clinical Mode for healthcare-related communication.
+- Explicit Command Mode for voice-controlled navigation.
 
-User confirmation is required before the recognized message is spoken aloud.
+### 5. Accessibility
+- Adjustable text size.
+- High-contrast interface.
+- Adjustable speech speed.
+- Picture-based communication.
+- Typed input when microphone access is unavailable.
 
-Unsupported gestures are rejected instead of producing fabricated predictions.
+### 6. Emergency Assistance
+An emergency button generates an audible request for immediate assistance through the device speaker.
 
-### 2. Voice-to-Visual Communication
+It does not contact emergency services automatically.
 
-Converts spoken questions into visual response options using browser speech recognition and local intent matching.
+## Technology Stack
 
-Supported healthcare examples include:
+| Technology | Purpose |
+|---|---|
+| React | User interface |
+| TypeScript | Application logic |
+| Vite | Development and production builds |
+| Tailwind CSS | Responsive styling |
+| MediaPipe | Hand and pose landmark detection |
+| Web Speech API | Speech recognition and synthesis |
+| ONNX Runtime | Optional future trained-model inference |
+| Docker | Containerized application deployment |
+| Nginx | Production web server |
+| Vercel | Web deployment |
 
-- Where does it hurt?
-- When did the pain begin?
-- How severe is the pain?
-- Do you need help?
+## System Architecture
 
-An interactive body pain diagram allows users to indicate pain locations without relying entirely on written or spoken communication.
+**Gesture-to-Voice**
 
-A typed-input fallback is available when speech recognition is unsupported or microphone access is unavailable.
+Camera → MediaPipe Landmarks → Gesture Classifier → User Confirmation → Text → Speech
 
-### 3. Voice Commands
+**Speech-to-Sign**
 
-Supports hands-free navigation through commands such as:
+Microphone or Typed Input → Text Processing → Phrase and Concept Matching → Available Sign Videos → Visual Fallback
 
-- Start a conversation
-- Repeat the last message
-- Speak slowly
-- Change language
-- Correct my response
-- End conversation
+## Getting Started
 
-Speech recognition pauses during speech synthesis to reduce audio feedback loops.
+### Option 1: Docker (Recommended)
 
-### 4. Quick Communication Cards
-
-Provides illustrated communication cards for common needs:
-
-- Pain
-- Water
-- Food
-- Assistance
-- Directions
-- Restroom
-- Yes
-- No
-
-These cards remain usable without camera or microphone access.
-
-### 5. Emergency Assistance
-
-Provides a confirmation-based emergency communication button that speaks:
-
-"I need immediate assistance. Please help me."
-
-This feature alerts nearby people through the device speaker. It does not contact emergency dispatch services.
-
-### 6. Accessibility Controls
-
-- Adjustable text size
-- High contrast mode
-- Adjustable speech speed
-- Multilingual browser voice availability checks
-- Visual gesture guide
-- Picture-based communication
-
-### 7. Privacy-Conscious Design
-
-- No mandatory account registration
-- No database required for the prototype
-- Local hand-landmark processing
-- Non-sensitive accessibility preferences stored locally
-- Temporary session transcripts maintained in memory
-- Session transcripts cleared when a conversation ends
-
-Browser speech recognition may use an external speech-processing service depending on the browser.
-
----
-
-## What Makes HastaVani Different?
-
-HastaVani combines gesture recognition, speech interaction, visual responses, and accessible fallback mechanisms in one communication workspace.
-
-Rather than depending entirely on a single recognition technology, it allows users to switch between gestures, speech, typed input, and picture cards.
-
-The prototype prioritizes user confirmation, accessibility, transparent limitations, and operation without paid AI API keys.
-
----
-
-## Quick Start — Docker (Recommended)
-
-### Prerequisites
-
+Prerequisites:
 - Git
-- Docker Desktop or Docker Engine
-- Docker Compose
-- A modern browser such as Google Chrome or Microsoft Edge
+- Docker Desktop
 
-### Step 1: Clone the repository
+Clone the repository:
 
 ```bash
 git clone https://github.com/SrideviiR/HastaVani.git
 cd HastaVani
 ```
 
-### Step 2: Build and start the application
+Build and start the application:
 
 ```bash
-docker compose up --build
+docker compose up -d --build
 ```
 
-### Step 3: Open the application
-
-Visit:
+Open:
 
 http://localhost:8080
 
-The application starts without requiring:
+No mandatory API keys or secret environment variables are required for the core application.
 
-- API keys
-- A .env file
-- Database configuration
-- User accounts
-
-Allow camera and microphone permissions when using the corresponding features.
-
-An internet connection may be required for the initial hand-landmark model download and browser speech recognition.
-
-### Step 4: Stop the application
+Stop the application:
 
 ```bash
 docker compose down
 ```
 
----
+### Option 2: Local Development
 
-## Local Development Setup
-
-### Prerequisites
-
-- Node.js 22.12 or later in the Node.js 22 series
+Prerequisites:
+- Node.js 22
 - npm
 
 Install dependencies:
@@ -223,234 +127,73 @@ Open:
 
 http://localhost:3000
 
-### Production Build
-
-```bash
-npm run build
-npm run preview
-```
-
-Open the preview URL displayed in the terminal.
-
----
-
-## Technology Stack
-
-| Component | Technology |
-|---|---|
-| Frontend | React 19 |
-| Programming Language | TypeScript |
-| Build Tool | Vite 8 |
-| Styling | Tailwind CSS v4 |
-| Icons | Lucide React |
-| Hand Tracking | MediaPipe Hand Landmarker |
-| Gesture Classification | Landmark geometry and rule-based classification |
-| Intent Recognition | Local natural-language intent matching |
-| Speech Recognition | Web Speech API |
-| Text-to-Speech | SpeechSynthesis API |
-| Local Preferences | localStorage |
-| Containerization | Docker and Docker Compose |
-| Production Server | Nginx |
-| Testing | Node.js Test Runner and TypeScript |
-
----
-
-## System Architecture
-
-```text
-                  HASTAVANI WEB APPLICATION
-                             |
-          +------------------+------------------+
-          |                  |                  |
-       Webcam            Microphone        Picture Cards
-          |                  |                  |
-       MediaPipe       Speech Recognition       |
-          |                  |                  |
-       Gesture          Local Intent            |
-     Classification       Matching              |
-          |                  |                  |
-          +------------------+------------------+
-                             |
-                 Accessible Communication UI
-                             |
-                    User Confirmation
-                     (when required)
-                             |
-                  Text / Visual / Speech Output
-```
-
-The application is served through Nginx inside a Docker container on port 8080.
-
----
-
-## Core Logic Modules
-
-### Gesture Classification
-
-`src/utils/gestureClassifier.ts`
-
-Handles:
-
-- Hand landmark geometry
-- Supported gesture classification
-- Temporal stabilization
-- Unsupported gesture rejection
-- Frame brightness estimation
-
-### Intent Matching
-
-`src/utils/intentMatcher.ts`
-
-Handles:
-
-- Local natural-language matching
-- Healthcare question recognition
-- Voice command recognition
-- Unsupported input handling
-
-### Speech Services
-
-`src/utils/speechService.ts`
-
-Handles:
-
-- Browser speech recognition
-- Text-to-speech
-- Speech capability detection
-- Audio feedback-loop protection
-
-### Accessibility Preferences
-
-`src/utils/preferences.ts`
-
-Handles local storage of non-sensitive accessibility preferences.
-
----
-
-## External Dependencies and Fallback Strategy
-
-| Dependency | Purpose | Fallback |
-|---|---|---|
-| MediaPipe | Hand landmark detection | Picture-based communication |
-| MediaPipe model download | Initial hand tracking model loading | Picture cards and visual communication |
-| Browser Speech Recognition | Speech-to-text | Typed input |
-| Browser SpeechSynthesis | Spoken output | On-screen text and visual cards |
-| Camera | Gesture input | Quick communication cards |
-| Microphone | Spoken input | Typed input |
-
-HastaVani does not require a paid generative AI API for its core prototype.
-
-If a browser service becomes unavailable or changes its pricing or availability, the corresponding fallback communication mode remains available.
-
-Future versions can evaluate alternative speech engines and locally bundled models.
-
----
-
-## API Key Requirements
-
-No secret API keys are required to start the application.
-
-The application starts without:
-
-- GEMINI_API_KEY
-- APP_URL
-- A .env file
-- Database credentials
-
-An `.env.example` file is included for reference.
-
-The main communication interface remains accessible even when optional browser capabilities are unavailable.
-
----
-
 ## Testing and Validation
 
-Run automated unit tests:
+The local development version successfully passed all 38 automated tests.
 
 ```bash
-npx --yes tsx --test src/utils/gestureClassifier.test.ts src/utils/intentMatcher.test.ts
+npx --yes tsx --test src/utils/*.test.ts
 ```
 
-Run TypeScript verification:
+Additional validation:
 
 ```bash
 npm run lint
-```
-
-Run production build verification:
-
-```bash
 npm run build
 ```
 
-### Prototype Test Results
+Local validation results:
 
-| Verification | Result |
-|---|---|
-| Gesture classification tests | Passed |
-| Unsupported gesture rejection | Passed |
-| Gesture stabilization | Passed |
-| Brightness estimation | Passed |
-| Voice command matching | Passed |
-| Healthcare intent matching | Passed |
-| Unsupported input handling | Passed |
-| Total automated tests | 16/16 passed |
-| TypeScript verification | Passed |
-| Production build | Passed |
-| Docker build and startup | Passed |
-| Fresh repository clone and startup | Passed on development computer |
-| npm dependency audit | 0 vulnerabilities reported at time of testing |
+- Automated tests: 38/38 passed.
+- TypeScript checks: Passed.
+- Production build: Passed.
+- Docker build: Passed.
+- Local Docker application testing: Passed.
 
-Automated test results verify the implemented test cases, not real-world gesture recognition accuracy or clinical effectiveness.
+These tests validate software behaviour and synthetic gesture inputs. They do not establish real-world ISL recognition accuracy.
 
----
+## Dependencies and Fallbacks
 
-## Prototype Limitations
+- Speech recognition works primarily in supported Chromium-based browsers and may require internet connectivity.
+- Typed input remains available when speech recognition fails.
+- MediaPipe model files may require an initial internet connection.
+- Picture-based communication remains available when camera or model access fails.
+- No mandatory paid AI API is required.
+- Optional ONNX training and inference infrastructure is included. Trained model weights are not currently bundled.
 
-HastaVani is a working hackathon prototype, not a complete sign-language translation system or certified medical device.
+## Video Assets and Attribution
 
-- Supports 10 static single-hand gestures.
-- Does not currently translate complete Indian Sign Language sentences.
-- Prototype gestures and ISL-reference-adapted poses are labeled separately.
-- Gesture recognition performance may vary with lighting, camera quality, and hand positioning.
-- Speech recognition depends on browser support and may require internet access.
-- The initial MediaPipe model download requires connectivity when the model is not cached.
-- Available speech languages depend on installed browser and device voices.
-- Emergency assistance provides local audio alerts only.
-- Healthcare communication features do not provide medical diagnoses.
+Third-party Indian Sign Language video materials are attributed to the Indian Sign Language Research and Training Centre (ISLRTC) and their respective dataset sources.
 
----
+Source documentation:
+
+- `docs/VIDEO_ATTRIBUTION.md`
+- `docs/video-sources.txt`
+
+The local development library contains 70 video files, of which 69 have recorded source URLs. The remaining clip's provenance requires confirmation.
+
+Third-party video redistribution permissions remain under review. Only assets with appropriate permissions should be publicly distributed.
+
+## Current Limitations
+
+- HastaVani is a functional hackathon prototype.
+- Gesture recognition currently supports a limited rule-based vocabulary, including prototype gestures.
+- Sign video sequencing provides phrase-level and concept-level assistance, not unrestricted grammatical ISL translation.
+- Need, How Are You, Stop and Left currently lack corresponding local playback assets.
+- Real-world validation with qualified ISL users is required.
+- HastaVani does not replace professional interpreters, medical professionals or emergency services.
 
 ## Future Roadmap
 
-- Expand the supported gesture vocabulary.
-- Collaborate with Indian Sign Language experts.
-- Support dynamic and two-handed gesture recognition.
-- Improve regional language accessibility.
-- Explore fully local speech recognition.
-- Bundle models for improved offline operation.
-- Conduct usability testing with intended users.
-- Pilot the platform with hospitals, disability organizations, and educational institutions.
-- Improve recognition accuracy based on real-world feedback.
+- Expand the ISL vocabulary with appropriately licensed datasets.
+- Train and evaluate a sequence-based recognition model.
+- Collaborate with Deaf communities and qualified ISL professionals.
+- Improve multilingual communication.
+- Expand offline functionality.
+- Conduct accessibility and real-world usability testing.
 
----
+## Our Vision
 
-## Social Impact
+HastaVani aims to make everyday communication more accessible, independent and inclusive across healthcare, education, workplaces, public services and personal interactions.
 
-HastaVani aims to reduce communication barriers and improve independence, dignity, accessibility, and participation in everyday life.
-
-The long-term vision is to make accessible communication available through ordinary devices without requiring expensive specialized hardware.
-
----
-
-## Project Status
-
-Working hackathon prototype developed for Round 2.
-
-The current version focuses on demonstrating the core bidirectional communication workflow, accessible fallback modes, and reproducible startup instructions.
-
----
-
-### HastaVani
-
-**Every gesture matters. Every conversation matters. Every voice deserves to be heard.**
+**Communication should be a right, not a barrier.**

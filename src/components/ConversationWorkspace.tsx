@@ -5,16 +5,24 @@ import {
   Camera,
   CameraOff,
   Check,
+  Edit3,
+  ExternalLink,
   Mic,
   MicOff,
   RotateCcw,
   Send,
   Sun,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
-import {FilesetResolver, HandLandmarker} from '@mediapipe/tasks-vision';
+import {FilesetResolver, HandLandmarker, PoseLandmarker} from '@mediapipe/tasks-vision';
 import {GESTURE_BY_ID} from '../data/gestures';
+import {
+  ISL_ENTRY_BY_ID,
+  ISL_LIVE_ENTRY_BY_SIGN_ID,
+  LIVE_RECOGNIZED_COUNT,
+} from '../data/islDictionary';
 import {
   BODY_PART_OPTIONS,
   EMERGENCY_MESSAGE,
@@ -23,22 +31,40 @@ import {
 import {SUPPORTED_LANGUAGES} from '../data/visualResponses';
 import {
   AccessibilityPreferences,
+  BidirectionalSpeechAnalysis,
   BodyPartId,
   ConversationMessage,
+  ConversationMode,
+  ExpandedSignId,
   GestureId,
   IntentMatchResult,
+  IslTranslationResult,
   LandmarkPoint,
   PendingConfirmation,
   QuickCardItem,
   VisualResponseOption,
+  VoiceCommandId,
   WorkspaceState,
 } from '../types/communication';
+import {analyzeBidirectionalSpeech} from '../utils/bidirectionalMatcher';
+import {estimateImageLuminance} from '../utils/gestureClassifier';
 import {
-  classifyHandLandmarks,
-  estimateImageLuminance,
-  GestureStabilizer,
-} from '../utils/gestureClassifier';
+  classifyExpandedIslFrame,
+  ExpandedSignResult,
+  ExpandedSignStabilizer,
+  extractPoseSummary,
+  ISL_CONFIDENCE_THRESHOLD,
+  TemporalLandmarkBuffer,
+} from '../utils/islFeatureExtractor';
+import {
+  DETERMINISTIC_ENGINE_LABEL,
+  isOnnxModelLoaded,
+  probeAndLoadOnnxIslModel,
+  resolveOnnxLabelToDictionaryEntry,
+  runOnnxSequenceInference,
+} from '../utils/islOnnxModel';
 import {matchSpokenInput} from '../utils/intentMatcher';
+import {translateTextToIslVideos} from '../utils/islTextTranslator';
 import {
   createSpeechRecognizer,
   getSpeechCapabilities,
@@ -48,10 +74,13 @@ import {
 } from '../utils/speechService';
 import {
   BodyMapSelector,
+  ConceptCueIcon,
+  ExpandedSignDiagram,
   GesturePoseIllustration,
   QuickCardBadge,
   VisualOptionIllustration,
 } from './Illustrations';
+import {IslTranslationPanel} from './IslTranslationPanel';
 
 interface ConversationWorkspaceProps {
   preferences: AccessibilityPreferences;
@@ -70,6 +99,21 @@ const HAND_CONNECTIONS: Array<[number, number]> = [
 
 const HAND_LANDMARKER_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const POSE_LANDMARKER_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+const CORE_TEN_GESTURE_IDS = new Set<string>([
+  'hello',
+  'yes',
+  'no',
+  'help',
+  'stop',
+  'thank_you',
+  'water',
+  'food',
+  'pain',
+  'emergency',
+]);
 
 export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
   preferences,
@@ -78,20 +122,34 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
   onEndConversation,
 }) => {
   const [workspaceState, setWorkspaceState] = useState<WorkspaceState>('ready');
+  const [conversationMode, setConversationMode] = useState<ConversationMode>('everyday');
+  const [commandModeActive, setCommandModeActive] = useState<boolean>(false);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [pending, setPending] = useState<PendingConfirmation | null>(null);
+  const [isEditingPending, setIsEditingPending] = useState<boolean>(false);
   const [activeIntent, setActiveIntent] = useState<IntentMatchResult | null>(null);
+  const [bidirectionalSpeech, setBidirectionalSpeech] = useState<BidirectionalSpeechAnalysis | null>(
+    null
+  );
+  const [islTranslation, setIslTranslation] = useState<IslTranslationResult | null>(null);
+  const [islTriggerKey, setIslTriggerKey] = useState<number>(0);
   const [statusBanner, setStatusBanner] = useState<string>(
     initialFocus === 'voice'
-      ? 'Ready for spoken questions or voice commands.'
-      : 'Ready. Hold a supported gesture in front of the camera or tap a communication card.'
+      ? 'Ready in Everyday Mode for spoken conversations. Enable Command Mode only when issuing app commands.'
+      : 'Ready in Everyday Mode. Hold a supported sign in front of the camera or tap a communication card.'
   );
 
   // Camera & MediaPipe state
   const [cameraActive, setCameraActive] = useState<boolean>(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ready' | 'unavailable'>('idle');
-  const [gestureHint, setGestureHint] = useState<string>('Show one hand clearly inside the frame.');
+  const [recognitionEngineLabel, setRecognitionEngineLabel] = useState<string>(
+    DETERMINISTIC_ENGINE_LABEL
+  );
+  const [poseEnabled, setPoseEnabled] = useState<boolean>(false);
+  const [gestureHint, setGestureHint] = useState<string>(
+    `Show one or two hands clearly inside the frame (${LIVE_RECOGNIZED_COUNT} rule-based classes ready).`
+  );
   const [detectProgress, setDetectProgress] = useState<number>(0);
   const [lowLightWarning, setLowLightWarning] = useState<boolean>(false);
 
@@ -100,6 +158,8 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
   const [micError, setMicError] = useState<string | null>(null);
   const [interimTranscript, setInterimTranscript] = useState<string>('');
   const [lastTranscript, setLastTranscript] = useState<string>('');
+  const [isEditingTranscript, setIsEditingTranscript] = useState<boolean>(false);
+  const [editedTranscriptText, setEditedTranscriptText] = useState<string>('');
   const [manualSpeechInput, setManualSpeechInput] = useState<string>('');
   const [lastSpokenText, setLastSpokenText] = useState<string>('');
 
@@ -108,9 +168,21 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
   const lightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const landmarkerRef = useRef<HandLandmarker | null>(null);
+  const poseLandmarkerRef = useRef<PoseLandmarker | null>(null);
   const rafRef = useRef<number | null>(null);
-  const stabilizerRef = useRef<GestureStabilizer>(
-    new GestureStabilizer({requiredFrames: 6, unrecognizedThresholdFrames: 15})
+  const temporalBufferRef = useRef<TemporalLandmarkBuffer>(new TemporalLandmarkBuffer(24));
+  const onnxInFlightRef = useRef<boolean>(false);
+  const lastOnnxInferMsRef = useRef<number>(0);
+  const latestOnnxPredictionRef = useRef<{
+    result: ExpandedSignResult;
+    expiresAtMs: number;
+  } | null>(null);
+  const stabilizerRef = useRef<ExpandedSignStabilizer>(
+    new ExpandedSignStabilizer({
+      staticRequiredFrames: 5,
+      dynamicRequiredFrames: 2,
+      unrecognizedThresholdFrames: 15,
+    })
   );
 
   const recognizerRef = useRef<SpeechRecognitionInstanceLike | null>(null);
@@ -126,8 +198,19 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     workspaceStateRef.current = workspaceState;
   }, [workspaceState]);
 
+  useEffect(() => {
+    probeAndLoadOnnxIslModel().then((status) => {
+      setRecognitionEngineLabel(status.engineLabel);
+    });
+  }, []);
+
   const appendMessage = useCallback(
-    (speaker: ConversationMessage['speaker'], text: string, sourceLabel: string) => {
+    (
+      speaker: ConversationMessage['speaker'],
+      text: string,
+      sourceLabel: string,
+      visualCues?: ConversationMessage['visualCues']
+    ) => {
       const now = new Date();
       const timestamp = now.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
       setMessages((prev) => [
@@ -139,6 +222,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
           sourceLabel,
           timestamp,
           languageCode: preferences.language,
+          visualCues,
         },
       ]);
     },
@@ -188,6 +272,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
 
   const queueConfirmation = useCallback(
     (item: PendingConfirmation) => {
+      setIsEditingPending(false);
       setPending(item);
       setWorkspaceState('awaiting_confirmation');
       setStatusBanner(`Awaiting confirmation for "${item.label}". Review and confirm before speaking.`);
@@ -197,11 +282,13 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
 
   const handleConfirmPending = () => {
     if (!pending) return;
-    const textToSpeak = pending.refinedMessage;
-    const label = pending.source === 'gesture' ? `Gesture (${pending.label})` : pending.label;
+    const textToSpeak = pending.refinedMessage.trim() || pending.baseMessage;
+    const label = pending.source === 'gesture' ? `Sign (${pending.label})` : pending.label;
     setPending(null);
+    setIsEditingPending(false);
     setActiveIntent(null);
     stabilizerRef.current.reset();
+    temporalBufferRef.current.reset();
     appendMessage('patient', textToSpeak, label);
     setStatusBanner(`Confirmed and speaking: "${textToSpeak}"`);
     speakWithLoopProtection(textToSpeak);
@@ -209,9 +296,28 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
 
   const handleRejectPending = () => {
     setPending(null);
+    setIsEditingPending(false);
     stabilizerRef.current.reset();
+    temporalBufferRef.current.reset();
     setWorkspaceState(micActive ? 'listening' : 'ready');
-    setStatusBanner('Interpretation cleared. Try the gesture again or select a card.');
+    setStatusBanner('Interpretation cleared. Try the sign again or select a communication card.');
+  };
+
+  const handleClearConversation = () => {
+    setMessages([]);
+    setPending(null);
+    setIsEditingPending(false);
+    setActiveIntent(null);
+    setBidirectionalSpeech(null);
+    setIslTranslation(null);
+    setInterimTranscript('');
+    setLastTranscript('');
+    setIsEditingTranscript(false);
+    setEditedTranscriptText('');
+    stabilizerRef.current.reset();
+    temporalBufferRef.current.reset();
+    setWorkspaceState(micActive ? 'listening' : 'ready');
+    setStatusBanner('Conversation cleared. Ready for a new two-way conversation.');
   };
 
   const handleSelectBodyPart = (partId: BodyPartId) => {
@@ -269,104 +375,84 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     });
   };
 
-  const processSpokenPhrase = useCallback(
-    (phrase: string, confidence: number = 0.95) => {
-      setLastTranscript(phrase);
-      setInterimTranscript('');
-      const match = matchSpokenInput(phrase, confidence);
-
-      if (match.kind === 'unclear') {
-        setStatusBanner(match.helperText || 'Speech was unclear. Please repeat.');
-        setActiveIntent(match);
-        return;
-      }
-
-      if (match.kind === 'command') {
-        switch (match.commandId) {
-          case 'end_conversation': {
-            appendMessage('companion', phrase, 'Voice Command');
-            setStatusBanner('Voice command recognized: Ending conversation.');
-            speakText('Ending conversation. Temporary session data cleared.', {
-              lang: preferences.language,
-              rate: preferences.speechRate,
-              onEnd: () => onEndConversation(true),
-              onError: () => onEndConversation(true),
+  const executeVoiceCommand = useCallback(
+    (
+      commandId: VoiceCommandId,
+      spokenPhrase: string,
+      requestedLanguage?: string,
+      sourceLabel = 'Command Mode'
+    ) => {
+      switch (commandId) {
+        case 'end_conversation': {
+          appendMessage('companion', spokenPhrase, sourceLabel);
+          setStatusBanner('Command executed: Ending conversation.');
+          speakText('Ending conversation. Temporary session data cleared.', {
+            lang: preferences.language,
+            rate: preferences.speechRate,
+            onEnd: () => onEndConversation(true),
+            onError: () => onEndConversation(true),
+          });
+          return;
+        }
+        case 'repeat_last': {
+          const lastMsg =
+            lastSpokenText || [...messages].reverse().find((m) => m.speaker === 'patient')?.text;
+          if (lastMsg) {
+            setStatusBanner(`Command: Replaying "${lastMsg}"`);
+            speakWithLoopProtection(lastMsg);
+          } else {
+            setStatusBanner('No spoken message yet in this session to replay.');
+            speakWithLoopProtection('There is no previous message to repeat yet.');
+          }
+          return;
+        }
+        case 'speak_slowly': {
+          const slower = Math.max(0.65, Number((preferences.speechRate - 0.2).toFixed(2)));
+          onUpdatePreferences({...preferences, speechRate: slower});
+          setStatusBanner(`Command: Speech speed lowered to ${slower}x.`);
+          speakText('Okay, I will speak more slowly now.', {
+            lang: preferences.language,
+            rate: slower,
+          });
+          return;
+        }
+        case 'change_language': {
+          const nextLang =
+            requestedLanguage ||
+            SUPPORTED_LANGUAGES[
+              (SUPPORTED_LANGUAGES.findIndex((l) => l.code === preferences.language) + 1) %
+                SUPPORTED_LANGUAGES.length
+            ].code;
+          const langObj = SUPPORTED_LANGUAGES.find((l) => l.code === nextLang);
+          onUpdatePreferences({...preferences, language: nextLang});
+          const feedback = `Language changed to ${langObj ? langObj.label : nextLang}.`;
+          setStatusBanner(`Command: ${feedback}`);
+          speakText(feedback, {lang: nextLang, rate: preferences.speechRate});
+          return;
+        }
+        case 'correct_response': {
+          const lastPatient = [...messages].reverse().find((m) => m.speaker === 'patient');
+          if (lastPatient) {
+            setMessages((prev) => prev.filter((m) => m.id !== lastPatient.id));
+            queueConfirmation({
+              id: `correct-${Date.now()}`,
+              source: 'card',
+              label: 'Correct Previous Response',
+              baseMessage: lastPatient.text,
+              refinedMessage: lastPatient.text,
             });
-            return;
+            speakWithLoopProtection('Please choose or confirm your corrected response.');
+          } else {
+            setStatusBanner('No previous response to correct. Choose a card or gesture.');
           }
-          case 'repeat_last': {
-            const lastMsg = lastSpokenText || [...messages].reverse().find((m) => m.speaker === 'patient')?.text;
-            if (lastMsg) {
-              setStatusBanner(`Voice command: Replaying "${lastMsg}"`);
-              speakWithLoopProtection(lastMsg);
-            } else {
-              setStatusBanner('No spoken message yet in this session to replay.');
-              speakWithLoopProtection('There is no previous message to repeat yet.');
-            }
-            return;
-          }
-          case 'speak_slowly': {
-            const slower = Math.max(0.65, Number((preferences.speechRate - 0.2).toFixed(2)));
-            onUpdatePreferences({...preferences, speechRate: slower});
-            setStatusBanner(`Voice command: Speech speed lowered to ${slower}x.`);
-            speakText('Okay, I will speak more slowly now.', {
-              lang: preferences.language,
-              rate: slower,
-            });
-            return;
-          }
-          case 'change_language': {
-            const nextLang =
-              match.requestedLanguage ||
-              SUPPORTED_LANGUAGES[
-                (SUPPORTED_LANGUAGES.findIndex((l) => l.code === preferences.language) + 1) %
-                  SUPPORTED_LANGUAGES.length
-              ].code;
-            const langObj = SUPPORTED_LANGUAGES.find((l) => l.code === nextLang);
-            onUpdatePreferences({...preferences, language: nextLang});
-            const feedback = `Language changed to ${langObj ? langObj.label : nextLang}.`;
-            setStatusBanner(`Voice command: ${feedback}`);
-            speakText(feedback, {lang: nextLang, rate: preferences.speechRate});
-            return;
-          }
-          case 'correct_response': {
-            const lastPatient = [...messages].reverse().find((m) => m.speaker === 'patient');
-            if (lastPatient) {
-              setMessages((prev) => prev.filter((m) => m.id !== lastPatient.id));
-              queueConfirmation({
-                id: `correct-${Date.now()}`,
-                source: 'card',
-                label: 'Correct Previous Response',
-                baseMessage: lastPatient.text,
-                refinedMessage: lastPatient.text,
-              });
-              speakWithLoopProtection('Please choose or confirm your corrected response.');
-            } else {
-              setStatusBanner('No previous response to correct. Choose a card or gesture.');
-            }
-            return;
-          }
-          case 'start_conversation': {
-            setStatusBanner('Conversation workspace is already open and ready.');
-            speakWithLoopProtection('Conversation started. Ready to assist.');
-            return;
-          }
+          return;
+        }
+        case 'start_conversation': {
+          setStatusBanner('Conversation workspace is already open and ready.');
+          speakWithLoopProtection('Conversation started. Ready to assist.');
+          return;
         }
       }
-
-      if (match.kind === 'question') {
-        appendMessage('companion', phrase, 'Spoken Question');
-        setActiveIntent(match);
-        setStatusBanner(`Question matched: "${match.promptHeading}"`);
-        return;
-      }
-
-      // Unsupported question
-      appendMessage('companion', phrase, 'Spoken (No Preset Card)');
-      setActiveIntent(match);
-      setStatusBanner(
-        `No preset visual card matched "${phrase}". You can reply with Quick Cards or a gesture.`
-      );
     },
     [
       appendMessage,
@@ -377,6 +463,66 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
       preferences,
       queueConfirmation,
       speakWithLoopProtection,
+    ]
+  );
+
+  const processSpokenPhrase = useCallback(
+    (phrase: string, confidence: number = 0.95) => {
+      setLastTranscript(phrase);
+      setEditedTranscriptText(phrase);
+      setIsEditingTranscript(false);
+      setInterimTranscript('');
+
+      const match = matchSpokenInput(phrase, confidence, {
+        allowCommands: commandModeActive,
+        allowClinicalQuestions: conversationMode === 'clinical',
+      });
+
+      if (match.kind === 'unclear') {
+        setStatusBanner(match.helperText || 'Speech was unclear. Please repeat.');
+        setActiveIntent(match);
+        setBidirectionalSpeech(null);
+        setIslTranslation(null);
+        return;
+      }
+
+      if (match.kind === 'command' && match.commandId) {
+        executeVoiceCommand(match.commandId, phrase, match.requestedLanguage, 'Voice Command');
+        return;
+      }
+
+      const analysis = analyzeBidirectionalSpeech(phrase);
+      const signTranslation = translateTextToIslVideos(phrase);
+      setBidirectionalSpeech(analysis);
+      setIslTranslation(signTranslation);
+      setIslTriggerKey((prev) => prev + 1);
+
+      if (match.kind === 'question') {
+        appendMessage('companion', phrase, 'Clinical Question', analysis.concepts);
+        setActiveIntent(match);
+        setStatusBanner(`Clinical question matched: "${match.promptHeading}"`);
+        return;
+      }
+
+      // Everyday / general spoken sentence preserved in full with visual concept cues (no unrelated medical prompt)
+      appendMessage(
+        'companion',
+        phrase,
+        conversationMode === 'clinical' ? 'Spoken Speech' : 'Everyday Speech',
+        analysis.concepts
+      );
+      setActiveIntent(match);
+      setStatusBanner(
+        analysis.concepts.length > 0
+          ? `Displayed complete spoken sentence with ${analysis.concepts.length} visual concept cue${analysis.concepts.length > 1 ? 's' : ''}.`
+          : 'Displayed complete spoken sentence. Choose a Quick Reply or sign to respond.'
+      );
+    },
+    [
+      appendMessage,
+      commandModeActive,
+      conversationMode,
+      executeVoiceCommand,
     ]
   );
 
@@ -395,10 +541,12 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     }
     setCameraActive(false);
     setDetectProgress(0);
+    latestOnnxPredictionRef.current = null;
     stabilizerRef.current.reset();
+    temporalBufferRef.current.reset();
   }, []);
 
-  // Initialize MediaPipe HandLandmarker & Webcam
+  // Initialize MediaPipe HandLandmarker (2 hands) + optional PoseLandmarker & Webcam
   const startCamera = useCallback(async () => {
     setCameraError(null);
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -419,7 +567,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
         await videoRef.current.play();
       }
       setCameraActive(true);
-      setGestureHint('Camera connected. Initializing hand landmark detector…');
+      setGestureHint('Camera connected. Initializing MediaPipe hand & pose landmarkers…');
 
       if (!landmarkerRef.current) {
         setModelStatus('loading');
@@ -429,17 +577,34 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
             landmarkerRef.current = await HandLandmarker.createFromOptions(vision, {
               baseOptions: {modelAssetPath: HAND_LANDMARKER_MODEL_URL, delegate: 'GPU'},
               runningMode: 'VIDEO',
-              numHands: 1,
+              numHands: 2,
             });
           } catch {
             landmarkerRef.current = await HandLandmarker.createFromOptions(vision, {
               baseOptions: {modelAssetPath: HAND_LANDMARKER_MODEL_URL, delegate: 'CPU'},
               runningMode: 'VIDEO',
-              numHands: 1,
+              numHands: 2,
             });
           }
+
+          // Optional PoseLandmarker for body-relative ISL signs (Sorry, Please, Sleep, Tea)
+          if (!poseLandmarkerRef.current) {
+            try {
+              poseLandmarkerRef.current = await PoseLandmarker.createFromOptions(vision, {
+                baseOptions: {modelAssetPath: POSE_LANDMARKER_MODEL_URL, delegate: 'CPU'},
+                runningMode: 'VIDEO',
+                numPoses: 1,
+              });
+              setPoseEnabled(true);
+            } catch {
+              setPoseEnabled(false);
+            }
+          }
+
           setModelStatus('ready');
-          setGestureHint('Hand landmarker ready. Hold a supported gesture clearly.');
+          setGestureHint(
+            `Hand landmarker ready (${LIVE_RECOGNIZED_COUNT} ISL/prototype signs). Hold one or two hands clearly.`
+          );
         } catch {
           setModelStatus('unavailable');
           setGestureHint(
@@ -511,72 +676,194 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
 
           try {
             const results = landmarker.detectForVideo(video, now);
-            const hand = results.landmarks?.[0] as LandmarkPoint[] | undefined;
+            const detectedHands = ((results.landmarks || []) as LandmarkPoint[][]).filter(
+              (h) => h && h.length >= 21
+            );
 
-            if (hand && hand.length >= 21) {
+            let poseSummary = undefined;
+            if (poseLandmarkerRef.current) {
+              try {
+                const poseRes = poseLandmarkerRef.current.detectForVideo(video, now);
+                poseSummary = extractPoseSummary(
+                  poseRes.landmarks?.[0] as LandmarkPoint[] | undefined
+                );
+              } catch {
+                // Non-fatal if pose inference skips a frame
+              }
+            }
+
+            if (detectedHands.length > 0) {
               if (ctx) {
-                // Draw skeleton lines and joints
-                ctx.strokeStyle = '#0F6268';
-                ctx.lineWidth = 3;
-                for (const [a, b] of HAND_CONNECTIONS) {
-                  const pa = hand[a];
-                  const pb = hand[b];
-                  ctx.beginPath();
-                  ctx.moveTo(pa.x * canvas.width, pa.y * canvas.height);
-                  ctx.lineTo(pb.x * canvas.width, pb.y * canvas.height);
-                  ctx.stroke();
-                }
-                ctx.fillStyle = '#FFFFFF';
-                for (const pt of hand) {
-                  ctx.beginPath();
-                  ctx.arc(pt.x * canvas.width, pt.y * canvas.height, 4, 0, Math.PI * 2);
-                  ctx.fill();
-                  ctx.stroke();
-                }
+                detectedHands.forEach((hand, handIdx) => {
+                  ctx.strokeStyle = handIdx === 0 ? '#0F6268' : '#1E3A5F';
+                  ctx.lineWidth = 3;
+                  for (const [a, b] of HAND_CONNECTIONS) {
+                    const pa = hand[a];
+                    const pb = hand[b];
+                    ctx.beginPath();
+                    ctx.moveTo(pa.x * canvas.width, pa.y * canvas.height);
+                    ctx.lineTo(pb.x * canvas.width, pb.y * canvas.height);
+                    ctx.stroke();
+                  }
+                  ctx.fillStyle = '#FFFFFF';
+                  for (const pt of hand) {
+                    ctx.beginPath();
+                    ctx.arc(pt.x * canvas.width, pt.y * canvas.height, 4, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                  }
+                });
               }
 
               // Classify only when not awaiting confirmation or speaking
               if (!pendingRef.current && workspaceStateRef.current !== 'speaking') {
-                const classified = classifyHandLandmarks(hand);
-                const stabilized = stabilizerRef.current.push(classified);
+                const deterministicResult = classifyExpandedIslFrame(
+                  {hands: detectedHands, pose: poseSummary, timestampMs: now},
+                  temporalBufferRef.current
+                );
+
+                // Run optional ONNX sequence classifier non-blockingly when trained weights are loaded
+                if (
+                  isOnnxModelLoaded() &&
+                  !onnxInFlightRef.current &&
+                  now - lastOnnxInferMsRef.current > 240
+                ) {
+                  const seqMatrix = temporalBufferRef.current.getSequenceMatrix(24, 132, 8);
+                  if (seqMatrix) {
+                    onnxInFlightRef.current = true;
+                    lastOnnxInferMsRef.current = now;
+                    runOnnxSequenceInference(seqMatrix, 24, 132, ISL_CONFIDENCE_THRESHOLD)
+                      .then((onnxOut) => {
+                        if (onnxOut?.label && onnxOut.confidence >= ISL_CONFIDENCE_THRESHOLD) {
+                          const resolved = onnxOut.resolved ?? resolveOnnxLabelToDictionaryEntry(onnxOut.label);
+                          latestOnnxPredictionRef.current = {
+                            expiresAtMs: performance.now() + 900,
+                            result: {
+                              signId: resolved.signId ?? null,
+                              rawLabel: onnxOut.label,
+                              dictionaryEntryId: resolved.entry?.id,
+                              confidence: onnxOut.confidence,
+                              modality: 'ONNX Sequence',
+                              reason: `ONNX model predicted "${resolved.displayLabel}"`,
+                              handQuality: 'good',
+                            },
+                          };
+                        }
+                      })
+                      .finally(() => {
+                        onnxInFlightRef.current = false;
+                      });
+                  }
+                }
+
+                const activeOnnx =
+                  latestOnnxPredictionRef.current &&
+                  latestOnnxPredictionRef.current.expiresAtMs >= now
+                    ? latestOnnxPredictionRef.current.result
+                    : null;
+
+                // Prefer ONNX sequence model when loaded and confident; safely retain deterministic engine otherwise
+                const classified: ExpandedSignResult =
+                  activeOnnx && deterministicResult.handQuality === 'good'
+                    ? activeOnnx
+                    : deterministicResult;
+
+                const stabilized = stabilizerRef.current.push(
+                  classified,
+                  temporalBufferRef.current,
+                  now
+                );
                 setDetectProgress(stabilized.progress);
 
                 if (classified.handQuality !== 'good') {
                   setGestureHint(classified.reason);
-                } else if (stabilized.confirmedGesture) {
-                  const def = GESTURE_BY_ID[stabilized.confirmedGesture as GestureId];
+                } else if (
+                  stabilized.confirmedSign &&
+                  (stabilized.confirmedSign.signId ||
+                    stabilized.confirmedSign.dictionaryEntryId ||
+                    stabilized.confirmedSign.rawLabel)
+                ) {
+                  const signId = stabilized.confirmedSign.signId;
+                  const entry = stabilized.confirmedSign.dictionaryEntryId
+                    ? ISL_ENTRY_BY_ID[stabilized.confirmedSign.dictionaryEntryId]
+                    : signId
+                      ? ISL_LIVE_ENTRY_BY_SIGN_ID[signId]
+                      : undefined;
+                  const fallbackResolved = stabilized.confirmedSign.rawLabel
+                    ? resolveOnnxLabelToDictionaryEntry(stabilized.confirmedSign.rawLabel)
+                    : undefined;
+                  const coreDef =
+                    signId && CORE_TEN_GESTURE_IDS.has(signId)
+                      ? GESTURE_BY_ID[signId as GestureId]
+                      : undefined;
+                  const label =
+                    entry?.name || coreDef?.label || fallbackResolved?.displayLabel || signId || 'Sign';
+                  const spokenMessage =
+                    entry?.spokenPhrase ||
+                    coreDef?.spokenMessage ||
+                    fallbackResolved?.spokenMessage ||
+                    label;
+                  const pct = Math.round(stabilized.confirmedSign.confidence * 100);
+                  const provenance =
+                    stabilized.confirmedSign.modality === 'ONNX Sequence'
+                      ? 'ONNX trained model prediction'
+                      : entry?.validationStatus === 'prototype'
+                        ? 'Prototype pose (not signer-validated)'
+                        : 'ISL-reference adapted rule (not signer-validated)';
+
                   setDetectProgress(0);
-                  setGestureHint(`Recognized "${def.label}". Confirm below before speaking.`);
+                  latestOnnxPredictionRef.current = null;
+                  setGestureHint(
+                    `Recognized "${label}" (${pct}% · ${stabilized.confirmedSign.modality}). Confirm below before speaking.`
+                  );
                   queueConfirmation({
-                    id: `gesture-${def.id}-${Date.now()}`,
+                    id: `sign-${entry?.id || signId || label}-${Date.now()}`,
                     source: 'gesture',
-                    gestureId: def.id,
-                    label: def.label,
-                    baseMessage: def.spokenMessage,
-                    refinedMessage: def.spokenMessage,
-                    needsBodyPart: def.needsBodyPart,
-                    confidenceNote:
-                      def.validationStatus === 'prototype'
-                        ? 'Prototype gesture detected via MediaPipe hand landmarks.'
-                        : 'ISL-reference adapted pose detected via MediaPipe hand landmarks.',
+                    gestureId: coreDef?.id,
+                    expandedSignId: (signId || undefined) as ExpandedSignId | undefined,
+                    dictionaryEntryId: entry?.id,
+                    label,
+                    baseMessage: spokenMessage,
+                    refinedMessage: spokenMessage,
+                    needsBodyPart: entry?.needsBodyPart ?? coreDef?.needsBodyPart,
+                    confidence: stabilized.confirmedSign.confidence,
+                    confidenceNote: `${stabilized.confirmedSign.modality} · Confidence ${pct}% · ${provenance}`,
                   });
-                } else if (classified.gestureId) {
-                  const candidate = GESTURE_BY_ID[classified.gestureId];
+                } else if (classified.signId || classified.rawLabel) {
+                  const candidateEntry = classified.dictionaryEntryId
+                    ? ISL_ENTRY_BY_ID[classified.dictionaryEntryId]
+                    : classified.signId
+                      ? ISL_LIVE_ENTRY_BY_SIGN_ID[classified.signId]
+                      : undefined;
+                  const candidateLabel =
+                    candidateEntry?.name ||
+                    (classified.rawLabel
+                      ? resolveOnnxLabelToDictionaryEntry(classified.rawLabel).displayLabel
+                      : classified.signId) ||
+                    'Sign';
                   setWorkspaceState('recognizing');
-                  setGestureHint(`Holding "${candidate.label}"… keep steady to capture.`);
+                  setGestureHint(
+                    `Holding "${candidateLabel}" (${Math.round(classified.confidence * 100)}%)… keep steady to capture.`
+                  );
                 } else if (stabilized.isUnrecognizedHold) {
-                  setGestureHint('Gesture not recognized. Please try again or choose a communication card.');
+                  setGestureHint(
+                    'Sign not recognized with sufficient confidence. Try again or choose a communication card.'
+                  );
                 } else {
-                  setGestureHint('Hand detected. Form one of the 10 supported gestures.');
+                  setGestureHint(
+                    `${detectedHands.length === 2 ? 'Two hands' : 'Hand'} detected. Form any of the ${LIVE_RECOGNIZED_COUNT} supported signs.`
+                  );
                 }
               }
             } else {
+              latestOnnxPredictionRef.current = null;
               stabilizerRef.current.reset();
+              temporalBufferRef.current.reset();
               setDetectProgress(0);
               if (workspaceStateRef.current === 'recognizing') {
                 setWorkspaceState('ready');
               }
-              setGestureHint('No hand in view. Hold your hand up clearly.');
+              setGestureHint('No hand in view. Hold one or two hands up clearly.');
             }
           } catch {
             // Keep render loop resilient if a single frame fails
@@ -667,6 +954,13 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     if (!manualSpeechInput.trim()) return;
     processSpokenPhrase(manualSpeechInput.trim(), 0.98);
     setManualSpeechInput('');
+  };
+
+  const handleSaveTranscriptEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = editedTranscriptText.trim();
+    if (!cleaned) return;
+    processSpokenPhrase(cleaned, 1.0);
   };
 
   const stateLabels: Record<WorkspaceState, {label: string; tone: string}> = {
@@ -777,7 +1071,8 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
               <div className="min-w-0">
                 <h1 className="text-xl font-bold text-[var(--color-navy)]">Gesture-to-Voice Camera</h1>
                 <p className="text-xs text-[var(--color-navy-muted)]">
-                  MediaPipe Hand Landmarker · Processed locally in browser
+                  {recognitionEngineLabel}
+                  {poseEnabled ? ' · 2-Hand + Upper-Body Pose' : ' · 2-Hand Landmark Tracking'}
                 </p>
               </div>
               <button
@@ -892,20 +1187,59 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
               className="p-6 rounded-3xl bg-white border-2 border-[var(--color-teal)] shadow-sm space-y-5"
             >
               <div className="flex items-start justify-between gap-4">
-                <div className="flex items-start gap-4">
-                  {pending.gestureId && (
+                <div className="flex items-start gap-4 flex-1">
+                  {pending.gestureId ? (
                     <GesturePoseIllustration
                       gestureId={pending.gestureId}
                       className="w-16 h-16 shrink-0"
                     />
-                  )}
-                  <div className="space-y-1">
-                    <p className="text-sm font-semibold text-[var(--color-teal)]">
-                      Awaiting Confirmation · {pending.label}
-                    </p>
-                    <h2 className="text-2xl font-bold text-[var(--color-navy)]">
-                      “{pending.refinedMessage}”
-                    </h2>
+                  ) : pending.expandedSignId ? (
+                    <ExpandedSignDiagram
+                      signId={pending.expandedSignId}
+                      modality={
+                        ISL_LIVE_ENTRY_BY_SIGN_ID[pending.expandedSignId]?.modality || 'Single-hand'
+                      }
+                      className="w-16 h-16 shrink-0"
+                    />
+                  ) : null}
+                  <div className="space-y-1 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-[var(--color-teal)]">
+                        Non-Speaking Participant · {pending.label}
+                      </p>
+                      {typeof pending.confidence === 'number' && (
+                        <span className="px-2 py-0.5 rounded-md bg-[var(--color-mint)] text-[var(--color-navy)] text-xs font-bold">
+                          {Math.round(pending.confidence * 100)}% confidence
+                        </span>
+                      )}
+                    </div>
+                    {isEditingPending ? (
+                      <div className="pt-1 flex flex-col sm:flex-row gap-2">
+                        <label htmlFor="edit-pending-message" className="sr-only">
+                          Correct message before speaking
+                        </label>
+                        <input
+                          id="edit-pending-message"
+                          type="text"
+                          value={pending.refinedMessage}
+                          onChange={(e) =>
+                            setPending({...pending, refinedMessage: e.target.value})
+                          }
+                          className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[var(--color-ivory)] border border-[var(--color-teal)] text-base font-semibold text-[var(--color-navy)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setIsEditingPending(false)}
+                          className="min-h-[44px] px-4 rounded-xl bg-[var(--color-navy)] text-white text-sm font-semibold cursor-pointer"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    ) : (
+                      <h2 className="text-2xl font-bold text-[var(--color-navy)]">
+                        “{pending.refinedMessage}”
+                      </h2>
+                    )}
                     {pending.confidenceNote && (
                       <p className="text-xs text-[var(--color-navy-muted)]">
                         {pending.confidenceNote}
@@ -939,6 +1273,15 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
 
                 <button
                   type="button"
+                  onClick={() => setIsEditingPending((prev) => !prev)}
+                  className="min-h-[52px] px-4 py-3 rounded-xl bg-[var(--color-mint)] text-[var(--color-navy)] border border-[var(--color-mint-border)] font-semibold text-base inline-flex items-center gap-2 hover:bg-[#CBE7DE] cursor-pointer"
+                >
+                  <Edit3 className="w-4 h-4" aria-hidden="true" />
+                  <span>{isEditingPending ? 'Finish Edit' : 'Correct Text'}</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleRejectPending}
                   className="min-h-[52px] px-5 py-3 rounded-xl bg-[var(--color-ivory)] border border-[var(--color-hairline)] text-[var(--color-navy)] font-semibold text-base inline-flex items-center gap-2 hover:bg-red-50 cursor-pointer"
                 >
@@ -958,15 +1301,23 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
             </div>
           )}
 
-          {/* Voice-to-Visual Panel (Companion / Doctor Microphone & Transcript) */}
+          {/* Voice-to-Visual Panel (Speaking Participant -> Deaf/Non-Speaking Participant) */}
           <div className="p-5 sm:p-6 rounded-3xl bg-white border border-[var(--color-hairline)] space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="text-xl font-bold text-[var(--color-navy)]">
-                  Voice-to-Visual Listener
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-xl font-bold text-[var(--color-navy)]">
+                    Voice-to-Visual Listener
+                  </h2>
+                  {micActive && (
+                    <span className="px-2.5 py-0.5 rounded-md bg-sky-100 text-sky-950 border border-sky-300 text-xs font-bold inline-flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-sky-600 animate-pulse" />
+                      Live Mic Active
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-[var(--color-navy-muted)]">
-                  Captures doctor or companion questions · Pauses automatically while speaking
+                  Speaking Participant → Non-Speaking Participant · Everyday &amp; optional clinical modes · Commands gated
                 </p>
               </div>
 
@@ -994,6 +1345,128 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
               </button>
             </div>
 
+            {/* Everyday vs Clinical Mode & Explicit Command Mode Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-[var(--color-ivory)] border border-[var(--color-hairline)]">
+              <div
+                role="group"
+                aria-label="Conversation response mode"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <span className="text-xs font-bold text-[var(--color-navy-muted)] pr-1">
+                  Response Mode:
+                </span>
+                <button
+                  type="button"
+                  data-testid="mode-everyday-btn"
+                  aria-pressed={conversationMode === 'everyday'}
+                  onClick={() => {
+                    setConversationMode('everyday');
+                    setActiveIntent((prev) => (prev?.kind === 'question' ? null : prev));
+                    setStatusBanner(
+                      'Everyday Mode active: ordinary speech displays without clinical prompt popups.'
+                    );
+                  }}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    conversationMode === 'everyday'
+                      ? 'bg-[var(--color-teal)] text-white'
+                      : 'bg-white text-[var(--color-navy)] border border-[var(--color-hairline)] hover:bg-[var(--color-mint)]/40'
+                  }`}
+                >
+                  Everyday Mode
+                </button>
+                <button
+                  type="button"
+                  data-testid="mode-clinical-btn"
+                  aria-pressed={conversationMode === 'clinical'}
+                  onClick={() => {
+                    setConversationMode('clinical');
+                    setStatusBanner(
+                      'Clinical Mode active: structured medical response cards enabled for clinical questions.'
+                    );
+                  }}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    conversationMode === 'clinical'
+                      ? 'bg-[var(--color-teal)] text-white'
+                      : 'bg-white text-[var(--color-navy)] border border-[var(--color-hairline)] hover:bg-[var(--color-mint)]/40'
+                  }`}
+                >
+                  Clinical Mode
+                </button>
+              </div>
+
+              <button
+                type="button"
+                data-testid="toggle-command-mode-btn"
+                aria-pressed={commandModeActive}
+                onClick={() => {
+                  const next = !commandModeActive;
+                  setCommandModeActive(next);
+                  setStatusBanner(
+                    next
+                      ? 'Command Mode enabled: voice commands ("Repeat last", "Speak slowly", "End conversation") are now active.'
+                      : 'Command Mode off: normal speech will not trigger accidental app commands.'
+                  );
+                }}
+                className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  commandModeActive
+                    ? 'bg-[var(--color-navy)] text-white border-[var(--color-navy)]'
+                    : 'bg-white text-[var(--color-navy)] border-[var(--color-hairline)] hover:bg-[var(--color-ivory-deep)]'
+                }`}
+              >
+                {commandModeActive ? 'Command Mode: ON' : 'Command Mode: OFF'}
+              </button>
+            </div>
+
+            {commandModeActive && (
+              <div
+                role="region"
+                aria-label="Explicit quick command controls"
+                data-testid="command-controls-bar"
+                className="p-3 rounded-2xl bg-sky-50 border border-sky-200 space-y-2"
+              >
+                <p className="text-xs font-semibold text-sky-950">
+                  Command Mode active — speak a command or tap a dedicated control:
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => executeVoiceCommand('repeat_last', 'Repeat last message')}
+                    className="min-h-[36px] px-3 rounded-lg bg-white border border-sky-300 text-xs font-semibold text-[var(--color-navy)] hover:bg-sky-100 cursor-pointer"
+                  >
+                    Repeat Last
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => executeVoiceCommand('speak_slowly', 'Speak slowly')}
+                    className="min-h-[36px] px-3 rounded-lg bg-white border border-sky-300 text-xs font-semibold text-[var(--color-navy)] hover:bg-sky-100 cursor-pointer"
+                  >
+                    Speak Slowly
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => executeVoiceCommand('change_language', 'Switch language')}
+                    className="min-h-[36px] px-3 rounded-lg bg-white border border-sky-300 text-xs font-semibold text-[var(--color-navy)] hover:bg-sky-100 cursor-pointer"
+                  >
+                    Switch Language
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => executeVoiceCommand('correct_response', 'Correct response')}
+                    className="min-h-[36px] px-3 rounded-lg bg-white border border-sky-300 text-xs font-semibold text-[var(--color-navy)] hover:bg-sky-100 cursor-pointer"
+                  >
+                    Undo / Correct Last
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => executeVoiceCommand('end_conversation', 'End conversation')}
+                    className="min-h-[36px] px-3 rounded-lg bg-[#B42318] text-white text-xs font-semibold hover:bg-[#911C13] cursor-pointer"
+                  >
+                    End Session
+                  </button>
+                </div>
+              </div>
+            )}
+
             {micError && (
               <div
                 role="alert"
@@ -1004,15 +1477,176 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
               </div>
             )}
 
-            {(interimTranscript || lastTranscript) && (
+            {interimTranscript && (
+              <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 text-sm">
+                <span className="font-semibold text-sky-900">Listening live: </span>
+                <span className="font-bold text-[var(--color-navy)]">“{interimTranscript}”</span>
+              </div>
+            )}
+
+            {/* Everyday Bidirectional Speech Display (Full Sentence + Visual Concept Cues + Quick Replies) */}
+            {bidirectionalSpeech && (
+              <div
+                role="region"
+                aria-label="Speaking participant message and visual cues"
+                data-testid="bidirectional-speech-card"
+                className="p-5 rounded-2xl bg-[var(--color-ivory)] border-2 border-[var(--color-navy)]/15 space-y-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[var(--color-teal)]">
+                      Speaking Participant Said
+                    </p>
+                    {isEditingTranscript ? (
+                      <form onSubmit={handleSaveTranscriptEdit} className="flex flex-col sm:flex-row gap-2 pt-1">
+                        <label htmlFor="edit-spoken-transcript" className="sr-only">
+                          Correct recognized speech
+                        </label>
+                        <input
+                          id="edit-spoken-transcript"
+                          type="text"
+                          value={editedTranscriptText}
+                          onChange={(e) => setEditedTranscriptText(e.target.value)}
+                          className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-white border border-[var(--color-teal)] text-base font-semibold text-[var(--color-navy)]"
+                        />
+                        <button
+                          type="submit"
+                          className="min-h-[44px] px-4 rounded-xl bg-[var(--color-teal)] text-white text-sm font-semibold cursor-pointer"
+                        >
+                          Update Text
+                        </button>
+                      </form>
+                    ) : (
+                      <p
+                        data-testid="spoken-full-sentence"
+                        className="text-2xl sm:text-3xl font-bold text-[var(--color-navy)] leading-snug break-words"
+                      >
+                        “{bidirectionalSpeech.fullSentence}”
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditingTranscript((prev) => !prev);
+                      setEditedTranscriptText(bidirectionalSpeech.fullSentence);
+                    }}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-white border border-[var(--color-hairline)] text-xs font-semibold text-[var(--color-navy)] inline-flex items-center gap-1.5 hover:bg-[var(--color-mint)]/50 shrink-0 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{isEditingTranscript ? 'Cancel Edit' : 'Correct Speech'}</span>
+                  </button>
+                </div>
+
+                {/* Indian Sign Language Translation Panel directly below Speaking Participant Said */}
+                <IslTranslationPanel translation={islTranslation} triggerKey={islTriggerKey} />
+
+                {/* Extracted Visual Concept Cues */}
+                {bidirectionalSpeech.concepts.length > 0 ? (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-[var(--color-navy-muted)]">
+                      Visual Concept Aids (Picture cues highlight key ideas; ISL dictionary links are labeled separately):
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {bidirectionalSpeech.concepts.map((cue) => {
+                        const islRef = cue.islDictionaryId
+                          ? ISL_ENTRY_BY_ID[cue.islDictionaryId]
+                          : undefined;
+                        return (
+                          <div
+                            key={cue.id}
+                            className="p-3 rounded-xl bg-white border border-[var(--color-hairline)] flex items-start gap-3"
+                          >
+                            <ConceptCueIcon iconName={cue.iconName} className="w-11 h-11" />
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-sm text-[var(--color-navy)]">
+                                  {cue.label}
+                                </span>
+                                <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[var(--color-ivory-deep)] text-[var(--color-navy-muted)]">
+                                  Picture Cue
+                                </span>
+                              </div>
+                              <p className="text-xs text-[var(--color-navy-muted)]">{cue.meaning}</p>
+                              {islRef && (
+                                <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+                                  {islRef.videoReferenceUrl && (
+                                    <a
+                                      href={islRef.videoReferenceUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--color-teal)] hover:underline"
+                                    >
+                                      <span>ISL Video Portal: {islRef.name}</span>
+                                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                    </a>
+                                  )}
+                                  <a
+                                    href={islRef.referenceUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--color-navy-muted)] hover:underline"
+                                  >
+                                    <span>Source ({islRef.modality})</span>
+                                    <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                  </a>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[var(--color-navy-muted)]">
+                    Complete spoken text preserved above. No preset picture cues matched words in this sentence.
+                  </p>
+                )}
+
+                {/* One-tap Everyday Quick Replies for the Non-Speaking Participant */}
+                {bidirectionalSpeech.quickReplies.length > 0 && (
+                  <div className="pt-2 border-t border-[var(--color-hairline)] space-y-2">
+                    <p className="text-xs font-semibold text-[var(--color-navy-muted)]">
+                      Quick Spoken Replies (Non-Speaking Participant):
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {bidirectionalSpeech.quickReplies.map((reply) => (
+                        <button
+                          key={reply.label}
+                          type="button"
+                          onClick={() =>
+                            queueConfirmation({
+                              id: `reply-${Date.now()}`,
+                              source: 'visual_response',
+                              label: `Quick Reply: ${reply.label}`,
+                              baseMessage: reply.spokenMessage,
+                              refinedMessage: reply.spokenMessage,
+                            })
+                          }
+                          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[var(--color-hairline)] hover:border-[var(--color-teal)] hover:bg-[var(--color-mint)]/45 text-sm font-semibold text-[var(--color-navy)] cursor-pointer"
+                        >
+                          {reply.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {lastTranscript && !bidirectionalSpeech && (
               <div className="p-3.5 rounded-xl bg-[var(--color-ivory)] border border-[var(--color-hairline)] text-sm">
                 <span className="font-semibold text-[var(--color-navy-muted)]">
                   Recognized transcript:{' '}
                 </span>
-                <span className="font-bold text-[var(--color-navy)]">
-                  “{interimTranscript || lastTranscript}”
-                </span>
+                <span className="font-bold text-[var(--color-navy)]">“{lastTranscript}”</span>
               </div>
+            )}
+
+            {!bidirectionalSpeech && (
+              <IslTranslationPanel translation={null} triggerKey={islTriggerKey} />
             )}
 
             {/* Accessible Manual Spoken-Input Fallback */}
@@ -1021,7 +1655,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                 htmlFor="doctor-speech-input"
                 className="block text-xs font-semibold text-[var(--color-navy-muted)]"
               >
-                Spoken question or voice command input (fallback when microphone is unavailable)
+                Speaking participant text input (for everyday speech, questions, or fallback when mic is unavailable)
               </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
@@ -1029,7 +1663,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                   type="text"
                   value={manualSpeechInput}
                   onChange={(e) => setManualSpeechInput(e.target.value)}
-                  placeholder='e.g. "When did the pain begin?" or "How severe is the pain?"'
+                  placeholder='e.g. "Please wait here. I will bring you some water." or "When did the pain begin?"'
                   className="flex-1 min-h-[46px] px-4 rounded-xl bg-[var(--color-ivory)] border border-[var(--color-hairline)] text-sm text-[var(--color-navy)]"
                 />
                 <button
@@ -1037,19 +1671,19 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                   className="min-h-[46px] px-5 rounded-xl bg-[var(--color-navy)] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:opacity-95 cursor-pointer"
                 >
                   <Send className="w-4 h-4" aria-hidden="true" />
-                  <span>Process Speech</span>
+                  <span>Convert to Sign Language</span>
                 </button>
               </div>
             </form>
 
-            {/* Matched Visual Response Cards */}
-            {activeIntent && (
+            {/* Matched Structured Clinical Visual Response Cards (Preserved) */}
+            {activeIntent && activeIntent.kind !== 'unsupported' && (
               <div className="pt-4 border-t border-[var(--color-hairline)] space-y-4">
                 {activeIntent.kind === 'question' && (
                   <>
                     <div className="space-y-1">
                       <p className="text-xs font-semibold text-[var(--color-teal)]">
-                        Visual Response Options
+                        Structured Visual Response Options
                       </p>
                       <h3 className="text-xl font-bold text-[var(--color-navy)]">
                         {activeIntent.promptHeading}
@@ -1091,13 +1725,9 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                   </>
                 )}
 
-                {(activeIntent.kind === 'unsupported' || activeIntent.kind === 'unclear') && (
+                {activeIntent.kind === 'unclear' && (
                   <div className="p-4 rounded-2xl bg-[var(--color-ivory)] border border-[var(--color-hairline)] space-y-2">
-                    <p className="font-bold text-[var(--color-navy)]">
-                      {activeIntent.kind === 'unclear'
-                        ? 'Speech Unclear'
-                        : 'Unsupported Spoken Question'}
-                    </p>
+                    <p className="font-bold text-[var(--color-navy)]">Speech Unclear</p>
                     <p className="text-sm text-[var(--color-navy-muted)]">
                       {activeIntent.helperText}
                     </p>
@@ -1134,7 +1764,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
 
           {/* Current Session Message History */}
           <div className="p-5 sm:p-6 rounded-3xl bg-white border border-[var(--color-hairline)] space-y-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-[var(--color-navy)]">
                   Current Session Transcript
@@ -1143,13 +1773,14 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                   Temporary in-memory log · Cleared automatically when conversation ends
                 </p>
               </div>
-              {messages.length > 0 && (
+              {(messages.length > 0 || bidirectionalSpeech || pending) && (
                 <button
                   type="button"
-                  onClick={() => setMessages([])}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-[var(--color-ivory)] border border-[var(--color-hairline)] text-xs font-semibold text-[var(--color-navy)] hover:bg-[var(--color-ivory-deep)] cursor-pointer"
+                  onClick={handleClearConversation}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-[var(--color-ivory)] border border-[var(--color-hairline)] text-xs font-semibold text-[var(--color-navy)] hover:bg-[var(--color-ivory-deep)] inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  Clear Log
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Clear Conversation</span>
                 </button>
               )}
             </div>
@@ -1172,14 +1803,26 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
                           : 'bg-[var(--color-ivory)] border-[var(--color-hairline)]'
                       }`}
                     >
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         <p className="text-xs font-semibold text-[var(--color-navy-muted)]">
-                          {isPatient ? 'Patient / Signer' : 'Doctor / Companion'} ·{' '}
+                          {isPatient ? 'Non-Speaking Participant' : 'Speaking Participant'} ·{' '}
                           {msg.sourceLabel} · <span className="tabular-nums">{msg.timestamp}</span>
                         </p>
                         <p className="text-base font-semibold text-[var(--color-navy)]">
                           {msg.text}
                         </p>
+                        {msg.visualCues && msg.visualCues.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {msg.visualCues.map((cue) => (
+                              <span
+                                key={cue.id}
+                                className="px-2 py-0.5 rounded-md bg-white border border-[var(--color-hairline)] text-xs font-semibold text-[var(--color-navy)]"
+                              >
+                                {cue.label}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                       <button
                         type="button"

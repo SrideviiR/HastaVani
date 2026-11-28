@@ -1,8 +1,10 @@
 import React from 'react';
 import {
   BodyPartId,
+  ExpandedSignId,
   GestureId,
   QuickCardItem,
+  VisualConceptCue,
   VisualResponseOption,
 } from '../types/communication';
 import {BODY_PART_OPTIONS} from '../data/quickCards';
@@ -542,3 +544,331 @@ export const QuickCardBadge: React.FC<{iconKey: QuickCardItem['iconKey']}> = ({i
     </span>
   );
 };
+
+const CORE_TEN_IDS = new Set<GestureId>([
+  'hello',
+  'yes',
+  'no',
+  'help',
+  'stop',
+  'thank_you',
+  'water',
+  'food',
+  'pain',
+  'emergency',
+]);
+
+export const ExpandedSignDiagram: React.FC<{
+  signId: ExpandedSignId;
+  modality: 'Single-hand' | 'Two-hand' | 'Dynamic motion' | 'Body-relative';
+  className?: string;
+}> = ({signId, modality, className = 'w-20 h-20'}) => {
+  if (CORE_TEN_IDS.has(signId as GestureId)) {
+    return <GesturePoseIllustration gestureId={signId as GestureId} className={className} />;
+  }
+
+  const symbolMap: Partial<Record<ExpandedSignId, React.ReactNode>> = {
+    namaste: (
+      <>
+        <path d="M48 22L36 62H47V22Z" fill="var(--color-teal)" stroke="var(--color-navy)" strokeWidth="2.5" strokeLinejoin="round" />
+        <path d="M48 22L60 62H49V22Z" fill="var(--color-ivory)" stroke="var(--color-navy)" strokeWidth="2.5" strokeLinejoin="round" />
+      </>
+    ),
+    wave_goodbye: (
+      <>
+        <path d="M22 34c4-6 10-6 14 0M60 34c4-6 10-6 14 0" fill="none" stroke="var(--color-teal)" strokeWidth="3" strokeLinecap="round" />
+        <rect x="35" y="34" width="26" height="34" rx="10" fill="var(--color-ivory)" stroke="var(--color-navy)" strokeWidth="2.8" />
+        <path d="M40 24v12M48 20v16M56 24v12" stroke="var(--color-navy)" strokeWidth="3" strokeLinecap="round" />
+      </>
+    ),
+    wait: (
+      <>
+        <rect x="20" y="42" width="56" height="14" rx="7" fill="var(--color-teal)" stroke="var(--color-navy)" strokeWidth="2.8" />
+        <path d="M32 64h32M48 24v12M42 30l6 6 6-6" fill="none" stroke="var(--color-navy)" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
+      </>
+    ),
+    turn_left: (
+      <>
+        <path d="M68 48H28M28 48l14-14M28 48l14 14" fill="none" stroke="var(--color-navy)" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+      </>
+    ),
+    turn_right: (
+      <>
+        <path d="M28 48h40M68 48L54 34M68 48L54 62" fill="none" stroke="var(--color-navy)" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+      </>
+    ),
+    home: (
+      <>
+        <path d="M22 50L48 24l26 26" fill="none" stroke="var(--color-navy)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+        <rect x="32" y="50" width="32" height="22" rx="4" fill="var(--color-ivory)" stroke="var(--color-teal)" strokeWidth="3" />
+      </>
+    ),
+    hospital_doctor: (
+      <>
+        <rect x="24" y="24" width="48" height="48" rx="12" fill="var(--color-ivory)" stroke="var(--color-navy)" strokeWidth="2.8" />
+        <path d="M48 34v28M34 48h28" stroke="#B42318" strokeWidth="5" strokeLinecap="round" />
+      </>
+    ),
+    call_family: (
+      <>
+        <path d="M28 32c0 20 16 36 36 36l6-10-12-6-6 6c-7-4-12-9-16-16l6-6-6-12-8 8z" fill="var(--color-teal)" stroke="var(--color-navy)" strokeWidth="2.5" strokeLinejoin="round" />
+      </>
+    ),
+  };
+
+  return (
+    <svg
+      viewBox="0 0 96 96"
+      className={className}
+      role="img"
+      aria-label={`${signId.replace('_', ' ')} (${modality}) sign diagram`}
+    >
+      <rect x="8" y="8" width="80" height="80" rx="18" fill="var(--color-mint)" />
+      {symbolMap[signId] || (
+        <>
+          <circle cx="48" cy="44" r="18" fill="var(--color-ivory)" stroke="var(--color-navy)" strokeWidth="3" />
+          <text
+            x="48"
+            y="48"
+            textAnchor="middle"
+            fontSize="11"
+            fontWeight="700"
+            fill="var(--color-teal)"
+          >
+            {modality === 'Two-hand'
+              ? '2-Hand'
+              : modality === 'Dynamic motion'
+                ? 'Motion'
+                : modality === 'Body-relative'
+                  ? 'Body'
+                  : '1-Hand'}
+          </text>
+          <text
+            x="48"
+            y="76"
+            textAnchor="middle"
+            fontSize="9"
+            fontWeight="700"
+            fill="var(--color-navy)"
+          >
+            ISL Pose
+          </text>
+        </>
+      )}
+    </svg>
+  );
+};
+
+export const ConceptCueIcon: React.FC<{
+  iconName: VisualConceptCue['iconName'];
+  className?: string;
+}> = ({iconName, className = 'w-11 h-11'}) => {
+  const pathByIcon: Record<VisualConceptCue['iconName'], {bg: string; draw: React.ReactNode}> = {
+    wait: {
+      bg: '#FEF3C7',
+      draw: (
+        <>
+          <circle cx="32" cy="32" r="18" fill="none" stroke="var(--color-navy)" strokeWidth="3" />
+          <path d="M32 22v11l7 5" fill="none" stroke="var(--color-teal)" strokeWidth="3.2" strokeLinecap="round" />
+        </>
+      ),
+    },
+    water: {
+      bg: '#DBEAFE',
+      draw: (
+        <path d="M32 12C32 12 18 28 18 39a14 14 0 0028 0c0-11-14-27-14-27z" fill="#60A5FA" opacity="0.35" stroke="var(--color-navy)" strokeWidth="3" />
+      ),
+    },
+    food: {
+      bg: '#DCFCE7',
+      draw: (
+        <>
+          <circle cx="32" cy="32" r="17" fill="#FFFFFF" stroke="var(--color-navy)" strokeWidth="3" />
+          <circle cx="32" cy="32" r="9" fill="var(--color-teal)" opacity="0.35" stroke="var(--color-teal)" strokeWidth="2.5" />
+        </>
+      ),
+    },
+    tea: {
+      bg: '#FFEDD5',
+      draw: (
+        <>
+          <rect x="18" y="26" width="24" height="20" rx="5" fill="#FFFFFF" stroke="var(--color-navy)" strokeWidth="2.8" />
+          <path d="M42 30h5a5 5 0 010 10h-5M26 16v5M34 16v5" fill="none" stroke="var(--color-teal)" strokeWidth="2.6" strokeLinecap="round" />
+        </>
+      ),
+    },
+    help: {
+      bg: 'var(--color-mint)',
+      draw: <path d="M32 16v32M16 32h32" stroke="var(--color-teal)" strokeWidth="5" strokeLinecap="round" />,
+    },
+    doctor: {
+      bg: '#FEE2E2',
+      draw: (
+        <>
+          <rect x="16" y="16" width="32" height="32" rx="8" fill="#FFFFFF" stroke="var(--color-navy)" strokeWidth="2.5" />
+          <path d="M32 22v20M22 32h20" stroke="#B42318" strokeWidth="4.5" strokeLinecap="round" />
+        </>
+      ),
+    },
+    medicine: {
+      bg: '#EDE9FE',
+      draw: (
+        <rect x="19" y="25" width="26" height="14" rx="7" transform="rotate(-30 32 32)" fill="#FFFFFF" stroke="var(--color-navy)" strokeWidth="3" />
+      ),
+    },
+    pain: {
+      bg: '#FEF3C7',
+      draw: (
+        <>
+          <circle cx="32" cy="32" r="18" fill="none" stroke="#B45309" strokeWidth="3" />
+          <path d="M32 21v12M32 41v2" stroke="#B45309" strokeWidth="3.5" strokeLinecap="round" />
+        </>
+      ),
+    },
+    home: {
+      bg: 'var(--color-mint)',
+      draw: (
+        <>
+          <path d="M14 33L32 16l18 17" fill="none" stroke="var(--color-navy)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+          <rect x="21" y="33" width="22" height="16" rx="3" fill="#FFFFFF" stroke="var(--color-teal)" strokeWidth="2.8" />
+        </>
+      ),
+    },
+    family: {
+      bg: '#E0F2FE',
+      draw: (
+        <>
+          <circle cx="24" cy="25" r="5.5" fill="var(--color-navy)" />
+          <circle cx="40" cy="25" r="5.5" fill="var(--color-teal)" />
+          <path d="M15 46c0-6 4-10 9-10s9 4 9 10M31 46c0-6 4-10 9-10s9 4 9 10" fill="none" stroke="var(--color-navy)" strokeWidth="2.8" strokeLinecap="round" />
+        </>
+      ),
+    },
+    travel: {
+      bg: '#E0E7FF',
+      draw: (
+        <>
+          <rect x="16" y="18" width="32" height="24" rx="6" fill="#FFFFFF" stroke="var(--color-navy)" strokeWidth="2.8" />
+          <circle cx="24" cy="46" r="3.5" fill="var(--color-navy)" />
+          <circle cx="40" cy="46" r="3.5" fill="var(--color-navy)" />
+        </>
+      ),
+    },
+    left: {
+      bg: '#E0E7FF',
+      draw: <path d="M46 32H18M18 32l11-11M18 32l11 11" fill="none" stroke="var(--color-navy)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />,
+    },
+    right: {
+      bg: '#E0E7FF',
+      draw: <path d="M18 32h28M46 32L35 21M46 32L35 43" fill="none" stroke="var(--color-navy)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />,
+    },
+    stop: {
+      bg: '#FEE2E2',
+      draw: (
+        <>
+          <polygon points="24,14 40,14 50,24 50,40 40,50 24,50 14,40 14,24" fill="#FFFFFF" stroke="#B42318" strokeWidth="3" />
+          <path d="M23 32h18" stroke="#B42318" strokeWidth="4" strokeLinecap="round" />
+        </>
+      ),
+    },
+    come: {
+      bg: 'var(--color-mint)',
+      draw: <path d="M32 16v30M32 46l-10-10M32 46l10-10" fill="none" stroke="var(--color-teal)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />,
+    },
+    go: {
+      bg: 'var(--color-mint)',
+      draw: <path d="M18 32h28M46 32L35 21M46 32L35 43" fill="none" stroke="var(--color-teal)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />,
+    },
+    hello: {
+      bg: 'var(--color-mint)',
+      draw: <path d="M20 34c4-7 20-7 24 0M24 24h16" fill="none" stroke="var(--color-navy)" strokeWidth="3.2" strokeLinecap="round" />,
+    },
+    thank_you: {
+      bg: '#DCFCE7',
+      draw: <path d="M20 33l8 8 16-18" fill="none" stroke="var(--color-teal)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />,
+    },
+    yes: {
+      bg: '#DCFCE7',
+      draw: <path d="M20 33l8 8 16-18" fill="none" stroke="var(--color-teal)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />,
+    },
+    no: {
+      bg: '#FEE2E2',
+      draw: <path d="M22 22l20 20M42 22L22 42" fill="none" stroke="#B42318" strokeWidth="4" strokeLinecap="round" />,
+    },
+    rest: {
+      bg: '#E0F2FE',
+      draw: (
+        <>
+          <path d="M16 42h32M16 32h14l4 10" fill="none" stroke="var(--color-navy)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="22" cy="24" r="4" fill="var(--color-teal)" />
+        </>
+      ),
+    },
+    money: {
+      bg: '#FEF3C7',
+      draw: (
+        <>
+          <circle cx="32" cy="32" r="17" fill="#FFFFFF" stroke="var(--color-navy)" strokeWidth="2.8" />
+          <text x="32" y="38" textAnchor="middle" fontSize="18" fontWeight="700" fill="var(--color-navy)">
+            ₹
+          </text>
+        </>
+      ),
+    },
+    book: {
+      bg: '#EDE9FE',
+      draw: (
+        <>
+          <path d="M16 20h14a4 4 0 014 4v22a4 4 0 00-4-4H16V20zM48 20H34a4 4 0 00-4 4v22a4 4 0 014-4h14V20z" fill="#FFFFFF" stroke="var(--color-navy)" strokeWidth="2.6" strokeLinejoin="round" />
+        </>
+      ),
+    },
+    happy: {
+      bg: '#DCFCE7',
+      draw: (
+        <>
+          <circle cx="32" cy="32" r="18" fill="#FFFFFF" stroke="var(--color-navy)" strokeWidth="2.8" />
+          <circle cx="26" cy="28" r="2.2" fill="var(--color-navy)" />
+          <circle cx="38" cy="28" r="2.2" fill="var(--color-navy)" />
+          <path d="M24 37c3 4 13 4 16 0" fill="none" stroke="var(--color-teal)" strokeWidth="3" strokeLinecap="round" />
+        </>
+      ),
+    },
+    sorry: {
+      bg: '#FEF3C7',
+      draw: (
+        <>
+          <circle cx="32" cy="32" r="18" fill="#FFFFFF" stroke="var(--color-navy)" strokeWidth="2.8" />
+          <path d="M24 39h16M25 27h4M35 27h4" stroke="var(--color-navy)" strokeWidth="2.8" strokeLinecap="round" />
+        </>
+      ),
+    },
+    emergency: {
+      bg: '#FEE2E2',
+      draw: (
+        <>
+          <path d="M32 14L14 46h36L32 14z" fill="#FFFFFF" stroke="#B42318" strokeWidth="3" strokeLinejoin="round" />
+          <path d="M32 25v10M32 40v1" stroke="#B42318" strokeWidth="3.2" strokeLinecap="round" />
+        </>
+      ),
+    },
+    restroom: {
+      bg: '#F1F5F9',
+      draw: (
+        <>
+          <circle cx="24" cy="21" r="4" fill="var(--color-navy)" />
+          <path d="M19 45V30h10v15M39 18v27" stroke="var(--color-navy)" strokeWidth="3" strokeLinecap="round" />
+        </>
+      ),
+    },
+  };
+
+  const entry = pathByIcon[iconName];
+  return (
+    <svg viewBox="0 0 64 64" className={`${className} shrink-0`} aria-hidden="true">
+      <rect x="4" y="4" width="56" height="56" rx="14" fill={entry.bg} />
+      {entry.draw}
+    </svg>
+  );
+};
+
